@@ -1,0 +1,181 @@
+FOIS Data Automation & Dashboard System
+Project Requirements & Technical Specifications
+1. Project Overview
+This document outlines the requirements for automating FOIS (Freight Operations
+Information System) data extraction, storage, and visualization through interactive
+dashboards. The system will handle two primary data types: Outstanding ODRs (Order
+Dispatch Requests) and Matured Indents, enabling comprehensive analysis of railway
+freight operations across multiple zones and consignees.
+2. Current State
+2.1 Completed Work
+• Successfully automated data extraction from FOIS portal
+• Implemented captcha handling and data selection (Outstanding ODRs vs
+Matured Indents)
+• HTML to XLSX conversion pipeline established
+2.2 Data Structure Analysis
+Current FOIS data contains:
+• 23 columns with 2,683 records (sample dataset)
+• 175 unique consignee codes (companies)
+• 92 unique station locations
+• 21 commodity types (COAL, ORES, SLAG, etc.)
+• 45 rake commodity classifications
+3. Enhanced Automation Requirements
+3.1 Multi-Zone Data Extraction
+• Enable selection of top N zones (user-configurable)
+• Display captcha on web interface for user verification
+• Automatically download data for selected zones after captcha validation
+• Process multiple zones in single execution cycle
+3.2 Data Storage Architecture
+Outstanding ODRs Master File:
+• Store each zone's Outstanding ODR data in separate sheets
+• Sheet naming convention: Zone_OutstandingODR (e.g.,
+'KUR_OutstandingODR')
+• Maintain historical data with timestamps
+• Implement data deduplication logic
+Matured Indents Master File:
+• Support three time periods: Last 7 days, Last 14 days, Last 30 days
+• Store each period in separate sheets
+• Sheet naming: Zone_MaturedIndent_7D / _14D / _30D
+• Automatic date range calculation based on current date
+4. Dashboard Requirements
+The system will generate comprehensive dashboards filtered by Consignee Code
+(unique identifier for each company). Initial focus: UTCL, then scale to all 175+
+companies.
+4.1 Component 1: Geographic Visualization (India Map)
+Purpose Visualize commodity flow across Indian railway network
+Technology Python (Plotly/Folium for interactive maps)
+Data Source STTN FROM STTN FROM column (station origin)
+Features • Plot station locations on India map
+• Color-code markers by commodity type (from CMDT
+CMDT column)
+• Interactive tooltips showing: station name, commodity,
+quantity
+• Filter capability by commodity type
+Reference Similar to Red Mud dashboard example (Image 3)
+4.2 Component 2: Monthly Demand Trend Analysis
+Purpose Track monthly indent patterns and demand fluctuations
+Chart Type Bar chart or line graph
+X-Axis Month (extracted from DEMAND DATE column)
+Y-Axis Number of indents (from INDENTED 8W column, normalized)
+Data Logic CRITICAL: Values in INDENTED 8W represent wagons (e.g.,
+59 wagons)
+Each entry should be normalized to 1 unit (1 rake = multiple
+wagons)
+Example: 59 in INDENTED 8W = 1 count on graph
+4.3 Component 3: Commodity-wise Time Series (Matured Indents)
+Purpose Track when specific commodities were ordered and delivered
+Chart Type Multi-line plot (one line per commodity)
+Data Source Primary: RAKE CMDT RAKE CMDT column (commodity
+classification)
+Date: DEMAND DATE or SUPPLIED TIME
+Key Distinction Outstanding ODR: Order placed but NOT delivered
+Matured Indent: Order placed AND delivered
+This component uses Matured Indent data for delivery tracking
+Features • Date-wise tracking of each commodity
+• Separate line for each commodity type
+• Identify delivery patterns and delays
+• Interactive legend for commodity selection
+4.4 Component 4: SLAG-Specific Analysis (To Be Defined)
+Status PENDING MANAGER INPUT
+Current Data SLAG appears in RAKE CMDT column (not CMDT column)
+Sample data shows 3 UTCL SLAG records from JSPK and
+NINS stations
+Industrial Slag (IS) commodity classification
+Proposed • Option 1: Supply chain reliability metrics (delivery time,
+Analysis frequency)
+• Option 2: Station-wise SLAG sourcing analysis
+• Option 3: Outstanding vs Matured comparison for SLAG
+• Option 4: Predictive analytics for SLAG demand
+forecasting
+Action Required Manager to specify desired SLAG analytics and business
+insights needed
+4.5 Component 5: Multi-Company Scalability
+• Objective: Replicate Components 1-4 for all 175+ consignee codes
+• Implementation: Parameterized dashboard generation using consignee code as
+filter
+• Navigation: Dropdown menu or search functionality to select company
+• Performance: Lazy loading or cached data to ensure fast dashboard switching
+• Output: Consistent dashboard structure across all companies for comparative
+analysis
+5. Technical Architecture
+5.1 Technology Stack (Recommended)
+Component Technologies
+Web Scraping Selenium / BeautifulSoup / Requests
+Captcha Handling Manual input display / OCR libraries (if automated)
+Data Processing Python Pandas, NumPy
+Data Storage Excel (openpyxl) / SQLite / PostgreSQL
+Visualization Plotly, Matplotlib, Folium (maps), Dash / Streamlit (interactive)
+Dashboard Dash by Plotly (recommended) or Streamlit
+Framework
+Scheduling Cron jobs / Windows Task Scheduler / Apache Airflow
+5.2 Data Flow Architecture
+1. Data Extraction Layer
+◦ User selects zones and data type (Outstanding/Matured)
+◦ System displays captcha for validation
+◦ Automated HTML extraction and conversion to XLSX
+2. Data Processing Layer
+◦ Data cleansing and standardization
+◦ Date parsing and normalization
+◦ Consignee code validation
+◦ Deduplication logic
+3. Storage Layer
+◦ Write to Outstanding ODR Master (zone-wise sheets)
+◦ Write to Matured Indent Master (period-wise sheets)
+◦ Maintain historical archive
+4. Dashboard Layer
+◦ Read data from master files
+◦ Apply consignee code filter
+◦ Generate visualizations dynamically
+◦ Provide interactive filtering and drill-down
+6. Key Data Insights from Sample Analysis
+6.1 Dataset Overview
+• Total records: 2,683
+• Date range: August 2023 to January 2026
+• UTCL records: 11 (sample company)
+6.2 Commodity Distribution
+Commodity Frequency
+COAL 1,415 (52.7%)
+ORES 441 (16.4%)
+IMCL (Imported Coal) 326 (12.2%)
+IS (Industrial Slag) 101 (3.8%)
+Others (17 commodities) 400 (14.9%)
+7. Critical Implementation Notes
+7.1 Data Normalization
+INDENTED 8W Column: Values represent number of 8-wheeler wagons (e.g., 59
+wagons). For dashboard calculations, normalize each entry to 1 unit (1 rake/indent)
+regardless of wagon count.
+7.2 Station Code Mapping
+The STTN FROM column contains station codes (e.g., ACTR, IPCP, JSPK, NINS). A
+mapping table is required to convert these codes to geographic coordinates (latitude,
+longitude) for map visualization. This can be sourced from Indian Railways station
+master data.
+7.3 Date Handling
+DEMAND DATE is in DD-MM-YY format (e.g., 30-08-23). Ensure proper parsing to
+avoid ambiguity and correctly extract month/year for time-series analysis.
+7.4 Outstanding vs Matured Logic
+• Outstanding ODR: SUPPLIED UNTS = 0 (order not fulfilled)
+• Matured Indent: SUPPLIED UNTS > 0 (order fulfilled)
+• This distinction is critical for dashboard filtering and KPI calculations
+8. Next Steps & Action Items
+5. Manager Review & Clarifications
+◦ Confirm dashboard component specifications
+◦ CRITICAL: Define requirements for Component 4 (SLAG Analysis)
+◦ Approve technology stack and architecture
+6. Data Collection
+◦ Obtain Matured Indent data samples (7-day, 14-day, 30-day)
+◦ Secure Indian Railways station code to coordinates mapping
+◦ Identify top N zones for initial implementation
+7. Development Phase
+◦ Phase 1: Enhanced data extraction automation (multi-zone, captcha)
+◦ Phase 2: Storage layer implementation (Master files with multi-sheet
+structure)
+◦ Phase 3: Dashboard Components 1-3 development for UTCL
+◦ Phase 4: Component 4 (SLAG) implementation after requirements finalization
+◦ Phase 5: Multi-company scaling (Component 5)
+8. Testing & Deployment
+◦ UAT with sample companies (UTCL + 2-3 others)
+◦ Performance testing with full dataset (175+ companies)
+◦ Deployment and user training
+Document Prepared by: Aniruddh
+Date: 16 Feb 2026
+GenAI Innovation Team | UltraTech Cement Limited
