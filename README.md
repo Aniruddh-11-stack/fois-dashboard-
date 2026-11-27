@@ -23,6 +23,14 @@ A robust Streamlit application to **automate data extraction** from the Indian R
 -   **Key Metrics**: Track Outstanding vs. Matured indents.
 -   **Duplicate Checker**: Identify potential duplicate entries in raw data.
 
+## 🌐 Web Dashboard (Vercel)
+Live at https://fois-dashboard.vercel.app. It is a static page (`web/index.html`) with the dashboard only; run the extractor locally and upload its Excel file.
+
+- The Excel file is read in the browser. The page has no code to upload it.
+- Libraries load from jsDelivr and SheetJS; map tiles load from OpenStreetMap.
+- Station coordinates come from `station_coordinates_PLACEHOLDER.csv`. Redeploy after editing it. Station codes and coordinates must not contain commas.
+- `vercel.json` holds the build settings.
+
 ## 🛠️ Technology Stack
 -   **Python 3.8+**
 -   **Streamlit**: Web Interface.
