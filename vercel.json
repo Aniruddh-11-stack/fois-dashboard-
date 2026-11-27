@@ -1,0 +1,6 @@
+{
+  "framework": null,
+  "installCommand": "",
+  "buildCommand": "mkdir -p public && cp web/index.html station_coordinates_PLACEHOLDER.csv public/",
+  "outputDirectory": "public"
+}

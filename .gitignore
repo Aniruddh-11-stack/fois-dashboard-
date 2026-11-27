@@ -3,3 +3,4 @@ __pycache__/
 ~$*
 .env
 debug_error_page.html
+public/

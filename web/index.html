@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net https://cdn.sheetjs.com; style-src 'unsafe-inline' https://cdn.jsdelivr.net; img-src data: blob: https://tile.openstreetmap.org; connect-src 'self'; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>FOIS Dashboard</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="anonymous">
+<style>
+body{font:15px system-ui,sans-serif;margin:0 auto;max-width:1100px;padding:12px;color:#1c2430}
+label{display:inline-block;margin:0 14px 10px 0}select,button{font:inherit;padding:6px}
+nav button{border:0;background:none;border-bottom:3px solid transparent}nav button.on{border-color:#d6336c}
+#map{height:520px}.scroll{overflow:auto;max-height:520px}
+table{border-collapse:collapse;font-size:13px}td,th{border:1px solid #ddd;padding:4px 8px;white-space:nowrap}th{position:sticky;top:0;background:#f3f4f6}
+.big{font-size:30px;font-weight:600}[hidden]{display:none!important}
+</style></head><body>
+<h2>&#128202; FOIS Dashboard</h2>
+<p>Upload a FOIS Excel file. It is read in your browser and is not uploaded to a server.</p>
+<label>Excel file <input type="file" id="file" accept=".xlsx,.xls"></label>
+<p id="msg" role="status"></p>
+<div id="app" hidden>
+<label>Sheet <select id="sheet"></select></label>
+<label>Consignee <select id="cnsg"></select></label>
+<div>Total records<div class="big" id="total"></div></div>
+<nav><button data-t="t1" class="on">Map</button><button data-t="t2">Trends</button><button data-t="t3">Raw data</button></nav>
+<section id="t1"><p id="stmsg"></p><p id="missing"></p><div id="map"></div></section>
+<section id="t2" hidden><div id="c1"></div><div id="c2"></div><div id="c3"></div></section>
+<section id="t3" hidden><label><input type="checkbox" id="dup"> Show potential duplicates (same demand date, consignee, commodity, station)</label><p id="note"></p><p><button id="prev">Previous</button> <span id="pageinfo"></span> <button id="next">Next</button></p><div class="scroll" id="table"></div></section>
+</div>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js" integrity="sha384-cCVCZkAjYNxaYKbM8lsArLznDF/SvMFr1jcZrvOpSTCa0W40ZAdLzHCEulnUa5i7" crossorigin="anonymous"></script>
+<script>
+let ST={};
+const stations=fetch('station_coordinates_PLACEHOLDER.csv').then(r=>{if(!r.ok)throw Error(r.status);return r.text()}).then(t=>{
+ for(const l of t.trim().split(/\r?\n/).slice(1)){const [c,la,lo]=l.split(',').map(v=>v.trim());if(c&&la&&lo&&isFinite(+la)&&isFinite(+lo))ST[c]=[+la,+lo]}
+}).catch(()=>{$('stmsg').textContent='Station coordinates could not be loaded, so the map has no markers.'});
+const $=id=>document.getElementById(id);
+const esc=v=>String(v).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const blank=v=>v===null||v===undefined||v==='';
+let book,rows=[],cols=[],view=[],ccol,map,layer,page=0;
+const SIZE=500;
+const has=c=>cols.includes(c);
+const pad=n=>String(n).padStart(2,'0');
+function date(v){
+ if(v instanceof Date)return isNaN(v)?null:v;
+ const s=String(v??'').trim();
+ let m=s.match(/^(\d{4})-(\d\d?)-(\d\d?)(?:[ T](\d\d?):(\d\d))?/),y,mo,d;
+ if(m){[,y,mo,d]=m}else{m=s.match(/^(\d\d?)[-\/. ](\d\d?|[A-Za-z]{3})[-\/. ](\d{4}|\d\d)(?:[ T](\d\d?):(\d\d))?/);if(!m)return null;[,d,mo,y]=m;
+  if(isNaN(mo))mo='janfebmaraprmayjunjulaugsepoctnovdec'.indexOf(mo.toLowerCase())/3+1}
+ y=+y<100?2000+ +y:+y;const r=new Date(y,mo-1,d,m[4]||0,m[5]||0);
+ return r.getMonth()===mo-1&&r.getDate()===+d?r:null;
+}
+const show=v=>v instanceof Date?`${pad(v.getDate())}-${pad(v.getMonth()+1)}-${v.getFullYear()}`+(v.getHours()||v.getMinutes()?` ${pad(v.getHours())}:${pad(v.getMinutes())}`:''):blank(v)?'':v;
+const ym=d=>d.getFullYear()+'-'+pad(d.getMonth()+1);
+// Counts unique ODR NO per group when that column exists, otherwise rows. Blank keys are skipped.
+function count(list,keys){
+ const g=new Map();
+ for(const r of list){const k=keys.map(f=>f(r));if(k.some(blank))continue;const id=JSON.stringify(k);
+  if(!g.has(id))g.set(id,{k,n:0,s:new Set()});const o=g.get(id);o.n++;if(!blank(r['ODR NO']))o.s.add(String(r['ODR NO']))}
+ return [...g.values()].map(o=>({k:o.k,n:has('ODR NO')?o.s.size:o.n})).sort((a,b)=>String(a.k[0]).localeCompare(String(b.k[0])));
+}
+function load(name){
+ const ws=book.Sheets[name];
+ let a=XLSX.utils.sheet_to_json(ws,{header:1,defval:null,blankrows:false});
+ const trim=r=>(r||[]).map(c=>String(c??'').trim());
+ const h=trim(a[0]).includes('DVSN')||!trim(a[1]).includes('DVSN')?0:1;
+ cols=trim(a[h]).map((c,i)=>c||'Column '+(i+1));
+ rows=a.slice(h+1).map(r=>Object.fromEntries(cols.map((c,i)=>[c,r[i]])));
+ for(const r of rows){
+  for(const c of ['OTSG','SUPPLIED UNTS','INDENTED 8W','UNTS'])if(has(c))r[c]=Number(r[c])||0;
+  for(const c of ['DEMAND DATE','SUPPLIED TIME','REGN DATE'])if(has(c))r[c]=date(r[c]);
+ }
+ ccol=has('CNSG')?'CNSG':has('CONSIGNEE')?'CONSIGNEE':null;
+ const list=ccol?[...new Set(rows.map(r=>String(r[ccol]??'')))].sort():[];
+ $('cnsg').innerHTML='<option value="all">All</option>'+list.map(v=>`<option value="v${esc(v)}">${esc(v||'(blank)')}</option>`).join('');
+ if(list.includes('UTCL'))$('cnsg').value='vUTCL';
+ $('app').hidden=false;
+ $('msg').textContent=ccol?'':'No CNSG or CONSIGNEE column found, so all rows are shown.';
+ render();
+}
+function plot(id,traces,title,empty){
+ const el=$(id);Plotly.purge(el);el.textContent='';
+ if(!traces.length){el.textContent=title+': '+empty;return}
+ Plotly.newPlot(el,traces,{title:{text:title},height:380,margin:{l:40,r:10,t:50,b:60},xaxis:{type:'category',categoryorder:'category ascending'},legend:{orientation:'h',y:-.25}},{responsive:true,displaylogo:false});
+}
+function render(){
+ const sel=$('cnsg').value;
+ view=sel==='all'?rows:rows.filter(r=>String(r[ccol]??'')===sel.slice(1));
+ $('total').textContent=view.length;
+ const cm=has('RAKE CMDT')?'RAKE CMDT':'CMDT';
+ // Map
+ if(!map){map=L.map('map').setView([22.5937,78.9629],4);L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap contributors'}).addTo(map);layer=L.layerGroup().addTo(map)}
+ layer.clearLayers();const miss=new Set();
+ if(has('STTN FROM')&&has(cm)){
+  const g=new Map();
+  for(const r of view){const s=r['STTN FROM'],c=r[cm];if(blank(s)||blank(c))continue;const id=JSON.stringify([s,c]);g.set(id,(g.get(id)||0)+1)}
+  for(const [id,n] of g){const [s,c]=JSON.parse(id),p=Object.hasOwn(ST,s)?ST[s]:null;if(!p){miss.add(s);continue}
+   const col=String(c).includes('COAL')?'blue':'green';
+   L.circleMarker(p,{radius:5+n/5,color:col}).bindTooltip(`${esc(s)} (${n})`).bindPopup(`Station: ${esc(s)}<br>Rows: ${n}<br>Commodity: ${esc(c)}`).addTo(layer)}
+  $('missing').textContent=miss.size?`No coordinates for ${miss.size} station(s): ${[...miss].join(', ')}`:'';
+ }else $('missing').textContent='The map needs STTN FROM and a commodity column.';
+ // Trends
+ const t=has('DEMAND DATE')?count(view,[r=>r['DEMAND DATE']?ym(r['DEMAND DATE']):'']):[];
+ plot('c1',t.length?[{x:t.map(o=>o.k[0]),y:t.map(o=>o.n),mode:'lines+markers'}]:[],'Monthly demand trend','no DEMAND DATE data.');
+ const p=has(cm)?count(view,[r=>r[cm]]):[];
+ plot('c2',p.length?[{type:'pie',labels:p.map(o=>o.k[0]),values:p.map(o=>o.n)}]:[],'Indents by commodity','no commodity data.');
+ const done=has('SUPPLIED UNTS')?view.filter(r=>r['SUPPLIED UNTS']>0):view;
+ const tc=has('SUPPLIED TIME')?'SUPPLIED TIME':'DEMAND DATE',gc=sel==='all'&&ccol?ccol:cm;
+ const times=done.map(r=>r[tc]).filter(Boolean).map(Number);
+ const daily=times.length&&Math.floor((times.reduce((a,b)=>Math.max(a,b))-times.reduce((a,b)=>Math.min(a,b)))/864e5)<60;
+ const series={};
+ if(has(gc))for(const o of count(done,[r=>r[tc]?ym(r[tc])+(daily?'-'+pad(r[tc].getDate()):''):'',r=>r[gc]])){
+  const s=series[' '+o.k[1]]??={name:esc(o.k[1]),x:[],y:[],mode:'lines+markers'};s.x.push(o.k[0]);s.y.push(o.n)}
+ plot('c3',Object.values(series),`Delivery trend by ${gc===cm?'commodity':'consignee'} (${daily?'daily':'monthly'})`,'no matured indent data.');
+ page=0;table();
+}
+function table(){
+ let list=view,note='';
+ if($('dup').checked){
+  const k=['DEMAND DATE',ccol,'RAKE CMDT','STTN FROM'].filter(c=>c&&has(c));
+  if(!k.length){list=[];note='No columns to compare.'}else{
+   const key=r=>JSON.stringify(k.map(c=>show(r[c])));const n={};view.forEach(r=>n[key(r)]=(n[key(r)]||0)+1);
+   list=view.filter(r=>n[key(r)]>1).sort((a,b)=>key(a).localeCompare(key(b)));
+   note=list.length?`${list.length} records share the same ${k.join(', ')}.`:'No duplicates found.'}
+ }
+ const pages=Math.max(1,Math.ceil(list.length/SIZE));page=Math.min(Math.max(page,0),pages-1);
+ $('pageinfo').textContent=`Page ${page+1} of ${pages} (${list.length} rows)`;
+ $('prev').disabled=page===0;$('next').disabled=page===pages-1;
+ $('note').textContent=note;
+ $('table').innerHTML='<table><tr>'+cols.map(c=>`<th>${esc(c)}</th>`).join('')+'</tr>'+list.slice(page*SIZE,(page+1)*SIZE).map(r=>'<tr>'+cols.map(c=>`<td>${esc(show(r[c]))}</td>`).join('')+'</tr>').join('')+'</table>';
+}
+$('file').onchange=async e=>{
+ const f=e.target.files[0];if(!f)return;
+ try{await stations;book=XLSX.read(await f.arrayBuffer(),{cellDates:true,UTC:false});
+  $('sheet').innerHTML=book.SheetNames.map(n=>`<option>${esc(n)}</option>`).join('');load(book.SheetNames[0])}
+ catch(err){$('app').hidden=true;$('msg').textContent='Could not read this file: '+err.message}
+};
+$('sheet').onchange=e=>load(e.target.value);
+$('cnsg').onchange=render;$('dup').onchange=()=>{page=0;table()};
+$('prev').onclick=()=>{page--;table()};$('next').onclick=()=>{page++;table()};
+document.querySelector('nav').onclick=e=>{const t=e.target.dataset.t;if(!t)return;
+ for(const b of e.currentTarget.children)b.classList.toggle('on',b===e.target);
+ for(const s of ['t1','t2','t3'])$(s).hidden=s!==t;
+ if(t==='t1')map.invalidateSize();if(t==='t2')for(const c of ['c1','c2','c3'])if($(c).data)Plotly.Plots.resize($(c))};
+</script></body></html>

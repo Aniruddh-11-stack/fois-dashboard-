@@ -5,3 +5,6 @@ openpyxl
 html5lib
 lxml
 webdriver-manager
+plotly
+folium
+streamlit-folium
