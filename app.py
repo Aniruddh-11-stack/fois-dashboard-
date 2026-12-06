@@ -12,9 +12,7 @@ import os
 import shutil
 import subprocess
 from io import BytesIO, StringIO
-import plotly.express as px
-import folium
-from streamlit_folium import st_folium
+from dashboard import render_dashboard
 
 # Try importing webdriver_manager for local compatibility
 try:
@@ -87,61 +85,10 @@ def close_driver():
             pass
         st.session_state.driver = None
 
-# --- Data Loading Helper ---
-@st.cache_data
-def load_data(file_path):
-    """Loads and cleans FOIS data to DataFrame."""
-    try:
-        # Check if file exists
-        if not os.path.exists(file_path):
-            return None
-            
-        # Robust Read: Copy to temp file to avoid lock issues
-        temp_file = f"temp_{int(time.time())}.xlsx"
-        try:
-            shutil.copy2(file_path, temp_file)
-            read_path = temp_file
-        except:
-            read_path = file_path # Fallback to direct read
-
-        try:
-            # Read Excel - Try to handle potential multi-header issues
-            df = pd.read_excel(read_path)
-            if 'DVSN' not in df.columns:
-                 df = pd.read_excel(read_path, header=1) # Try skipping one row
-        finally:
-            # Cleanup temp file
-            if os.path.exists(temp_file):
-                try:
-                    os.remove(temp_file)
-                except:
-                    pass
-
-        # Clean Column Names
-        df.columns = [str(col).strip() for col in df.columns]
-        
-        # Numeric Conversion
-        cols_to_numeric = ['OTSG', 'SUPPLIED UNTS', 'INDENTED 8W', 'UNTS']
-        for col in cols_to_numeric:
-            if col in df.columns:
-                df[col] = pd.to_numeric(df[col], errors='coerce').fillna(0)
-                
-        # Date Parsing
-        date_cols = ['DEMAND DATE', 'SUPPLIED TIME', 'REGN DATE']
-        for col in date_cols:
-            if col in df.columns:
-                # Assuming DD-MM-YY or similar
-                df[col] = pd.to_datetime(df[col], dayfirst=True, errors='coerce')
-
-        return df
-    except Exception as e:
-        # st.error(f"Error loading data: {e}") # Suppress to avoid UI clutter, return None
-        return None
-
 # --- Main App Structure ---
 
-st.sidebar.title("FOIS System")
-app_mode = st.sidebar.radio("Navigate", ["Data Extractor", "Dashboard"])
+st.sidebar.title("🚆 FOIS")
+app_mode = st.sidebar.radio("Navigate", ["Dashboard", "Data Extractor"], label_visibility="collapsed")
 
 # ==========================
 # MODE 1: DATA EXTRACTOR
@@ -297,7 +244,7 @@ if app_mode == "Data Extractor":
         if st.session_state.captcha_image:
             col_img, col_form = st.columns([1, 1])
             with col_img:
-                st.image(st.session_state.captcha_image, caption=f"CAPTCHA for {curr_zone}", use_container_width=True)
+                st.image(st.session_state.captcha_image, caption=f"CAPTCHA for {curr_zone}", width="stretch")
                 if st.button("Refresh Page / New Captcha"):
                     st.session_state.page_loaded_for_zone = None
                     st.rerun()
@@ -324,10 +271,10 @@ if app_mode == "Data Extractor":
                                     inputs[-1].send_keys(captcha_text)
 
                             # 2. Click Submit
+                            submit_btn_el = driver.find_element(By.XPATH, "//input[@type='button' and @value='Submit'] | //button[text()='Submit']")
                             try:
-                                submit_btn_el = driver.find_element(By.XPATH, "//input[@type='button' and @value='Submit'] | //button[text()='Submit']")
                                 submit_btn_el.click()
-                            except:
+                            except Exception:
                                 driver.execute_script("arguments[0].click();", submit_btn_el)
                             
                             # 3. Wait & Extract
@@ -438,203 +385,4 @@ if app_mode == "Data Extractor":
 # MODE 2: DASHBOARD
 # ==========================
 elif app_mode == "Dashboard":
-    st.title("📊 FOIS Dashboard")
-    
-    # 1. Load Data
-    # Supports reading from generated file or upload
-    data_file = "fois_data.xlsx"
-    if not os.path.exists(data_file):
-        st.info("No 'fois_data.xlsx' found on server. Please upload one or run Extractor first.")
-        uploaded_file = st.file_uploader("Upload FOIS Excel File", type=['xlsx'])
-        if uploaded_file:
-            data = load_data(uploaded_file)
-        else:
-            data = None
-    else:
-        # Robust Read
-        data = load_data(data_file)
-
-    if data is not None:
-        # --- Preprocessing ---
-        # Consignee Filter (Use CNSG per user request)
-        consignee_col = 'CNSG' if 'CNSG' in data.columns else 'CONSIGNEE'
-        
-        if consignee_col in data.columns:
-            consignees = sorted(data[consignee_col].astype(str).unique())
-            default_ix = consignees.index('UTCL') if 'UTCL' in consignees else 0
-            selected_consignee = st.sidebar.selectbox("Filter by Consignee", ["All"] + consignees, index=default_ix + 1 if 'UTCL' in consignees else 0)
-            
-            if selected_consignee != "All":
-                df_filtered = data[data[consignee_col] == selected_consignee].copy()
-            else:
-                df_filtered = data.copy()
-        else:
-            df_filtered = data.copy()
-            st.sidebar.warning(f"Column '{consignee_col}'/CONSIGNEE not found. Showing all data.")
-
-        st.metric("Total Records", len(df_filtered))
-
-        # --- KPI Calculation ---
-        # Logic: Outstanding = SUPPLIED UNTS == 0, Matured = SUPPLIED UNTS > 0
-        if 'SUPPLIED UNTS' in df_filtered.columns:
-            matured_df = df_filtered[df_filtered['SUPPLIED UNTS'] > 0]
-            outstanding_df = df_filtered[df_filtered['SUPPLIED UNTS'] == 0]
-        else:
-            # Fallback
-            matured_df = df_filtered
-            outstanding_df = df_filtered
-        
-        # --- TABS ---
-        tab1, tab2, tab3 = st.tabs(["🌎 Map View", "📈 Trend Analysis", "📋 Raw Data"])
-
-        with tab1:
-            st.subheader("Geographic Distribution (Station Origin)")
-            
-            # Load Station Coordinates
-            coord_file = "station_coordinates_PLACEHOLDER.csv"
-            if os.path.exists(coord_file):
-                coords_df = pd.read_csv(coord_file)
-                # Ensure keys are distinct
-                station_map = dict(zip(coords_df['Station Code'], zip(coords_df['Latitude'], coords_df['Longitude'])))
-            else:
-                station_map = {}
-
-            # Prepare Map Data
-            if 'STTN FROM' in df_filtered.columns:
-                group_col = 'RAKE CMDT' if 'RAKE CMDT' in df_filtered.columns else 'CMDT'
-                map_data = df_filtered.groupby(['STTN FROM', group_col]).size().reset_index(name='Indents')
-                
-                # Add Coordinates
-                map_data['lat'] = map_data['STTN FROM'].map(lambda x: station_map.get(x, (None, None))[0])
-                map_data['lon'] = map_data['STTN FROM'].map(lambda x: station_map.get(x, (None, None))[1])
-                
-                # Filter out missing coords
-                plot_data = map_data.dropna(subset=['lat', 'lon'])
-                missing_stations = map_data[map_data['lat'].isna()]['STTN FROM'].unique()
-                
-                if len(missing_stations) > 0:
-                     with st.expander(f"⚠️ Missing Coordinates for {len(missing_stations)} Stations"):
-                         st.write(", ".join(missing_stations))
-                         st.info("You can add these to 'station_coordinates_PLACEHOLDER.csv' to see them on the map.")
-
-                if not plot_data.empty:
-                    # Center on India
-                    m = folium.Map(location=[22.5937, 78.9629], zoom_start=5, min_zoom=4, max_bounds=True)
-                    
-                    # Add Markers
-                    for _, row in plot_data.iterrows():
-                        folium.CircleMarker(
-                            location=[row['lat'], row['lon']],
-                            radius=5 + (row['Indents'] / 5), # Scale size (normalized)
-                            popup=f"Station: {row['STTN FROM']}<br>Indents: {row['Indents']}<br>Cmdt: {row[group_col]}",
-                            tooltip=f"{row['STTN FROM']} ({row['Indents']})",
-                            color="blue" if 'COAL' in str(row[group_col]) else "green",
-                            fill=True
-                        ).add_to(m)
-                    
-                    st_folium(m, width=800, height=500)
-                else:
-                    st.warning("No mappable data found. Check missing coordinates.")
-            else:
-                st.warning("'STTN FROM' column missing.")
-
-
-        with tab2:
-            st.subheader("Detailed Analysis")
-            col_a, col_b = st.columns(2)
-            
-            with col_a:
-                st.markdown("#### Monthly Demand Trend")
-                if 'DEMAND DATE' in df_filtered.columns:
-                    # Logic Update: Count UNIQUE Indents if ODR NO exists, else count rows
-                    count_col = 'ODR NO' if 'ODR NO' in df_filtered.columns else None
-                    
-                    if count_col:
-                        # Count unique orders
-                        trend_df = df_filtered.groupby(df_filtered['DEMAND DATE'].dt.to_period('M'))[count_col].nunique().reset_index(name='Indents')
-                    else:
-                        # Fallback: Count rows
-                        trend_df = df_filtered.groupby(df_filtered['DEMAND DATE'].dt.to_period('M')).size().reset_index(name='Indents')
-                        
-                    trend_df['Month'] = trend_df['DEMAND DATE'].astype(str)
-                    
-                    fig_trend = px.line(trend_df, x='Month', y='Indents', title="Monthly Indents Trend (Unique Orders)" if count_col else "Monthly Indents Trend", markers=True)
-                    st.plotly_chart(fig_trend, use_container_width=True)
-            
-            with col_b:
-                st.markdown("#### Commodity Breakdown")
-                cmdt_col = 'RAKE CMDT' if 'RAKE CMDT' in df_filtered.columns else 'CMDT'
-                if cmdt_col in df_filtered.columns:
-                    # Same logic: Count unique orders per commodity or rows
-                    if 'ODR NO' in df_filtered.columns:
-                         cmdt_counts = df_filtered.groupby(cmdt_col)['ODR NO'].nunique().reset_index()
-                         cmdt_counts.columns = ['Commodity', 'Count']
-                    else:
-                         cmdt_counts = df_filtered[cmdt_col].value_counts().reset_index()
-                         cmdt_counts.columns = ['Commodity', 'Count']
-                         
-                    fig_pie = px.pie(cmdt_counts, names='Commodity', values='Count', title="Indents by Commodity")
-                    st.plotly_chart(fig_pie, use_container_width=True)
-
-            st.markdown("#### Delivery Timeline (Multi-Line Chart)")
-            # As per user request/image: Multi-line chart
-            # Logic: Matured Indents (SUPPLIED UNTS > 0)
-            
-            time_col = 'SUPPLIED TIME' if 'SUPPLIED TIME' in matured_df.columns else 'DEMAND DATE'
-            group_col = 'RAKE CMDT' if selected_consignee != "All" else consignee_col
-            
-            if not matured_df.empty and time_col in matured_df.columns:
-                 # Check Date Range
-                 min_date = matured_df[time_col].min()
-                 max_date = matured_df[time_col].max()
-                 
-                 if pd.notnull(min_date) and pd.notnull(max_date):
-                     delta_days = (max_date - min_date).days
-                     
-                     # If range < 60 days -> Daily, else Monthly
-                     is_daily = delta_days < 60
-                     
-                     if is_daily:
-                         period_col = matured_df[time_col].dt.date
-                         title_suffix = "(Daily)"
-                     else:
-                         period_col = matured_df[time_col].dt.to_period('M')
-                         title_suffix = "(Monthly)"
-                     
-                     # Group by Period and Dimension
-                     # Use ODR NO for count if available
-                     if 'ODR NO' in matured_df.columns:
-                         time_df = matured_df.groupby([period_col, group_col])['ODR NO'].nunique().reset_index(name='Delivered')
-                     else:
-                         time_df = matured_df.groupby([period_col, group_col]).size().reset_index(name='Delivered')
-                         
-                     time_df['Time'] = time_df[time_col].astype(str)
-                     
-                     title = f"Delivery Trend by {'Commodity' if selected_consignee != 'All' else 'Consignee'} {title_suffix}"
-                     fig_line = px.line(time_df, x='Time', y='Delivered', color=group_col, title=title, markers=True)
-                     st.plotly_chart(fig_line, use_container_width=True)
-                 else:
-                     st.warning("Date range invalid for plotting.")
-            else:
-                 st.info("No matured indent data available for line chart.")
-                 
-        with tab3:
-            st.subheader("Raw Data Table")
-            
-            # Duplicate Check Feature
-            if st.checkbox("Show Potential Duplicates (Same Date, CNSG, Commodity)"):
-                dup_cols = ['DEMAND DATE', consignee_col]
-                if 'RAKE CMDT' in df_filtered.columns: dup_cols.append('RAKE CMDT')
-                if 'STTN FROM' in df_filtered.columns: dup_cols.append('STTN FROM')
-                
-                dups = df_filtered[df_filtered.duplicated(subset=dup_cols, keep=False)].sort_values(by=dup_cols)
-                if not dups.empty:
-                    st.warning(f"Found {len(dups)} records with identical {', '.join(dup_cols)}")
-                    st.dataframe(dups)
-                else:
-                    st.success("No duplicates found based on Date, Consignee, Commodity, Station.")
-            
-            st.dataframe(df_filtered)
-
-    else:
-        st.warning("No data loaded.")
+    render_dashboard()

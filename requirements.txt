@@ -1,7 +1,8 @@
-streamlit
+streamlit>=1.50
 selenium
 pandas
 openpyxl
 html5lib
 lxml
 webdriver-manager
+plotly>=5.24

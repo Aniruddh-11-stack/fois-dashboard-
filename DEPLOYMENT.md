@@ -6,6 +6,8 @@ Streamlit Community Cloud is **free** and is the easiest way to host this applic
 1.  Create a new repository on your [GitHub](https://github.com/).
 2.  Upload the following files to the repository:
     -   `app.py`
+    -   `dashboard.py`
+    -   `.streamlit/config.toml`
     -   `requirements.txt`
     -   `packages.txt`
 
